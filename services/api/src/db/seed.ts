@@ -118,6 +118,23 @@ export async function seedDatabase(options?: { keepPoolOpen?: boolean }): Promis
           OWNER_B_ID,
         ],
       );
+
+      await client.query(
+        `INSERT INTO ai_action_proposals (
+           org_id, requested_by_user_id, agent_thread_id, action_type,
+           target_resource_type, target_resource_id, payload_json, previous_state_json, idempotency_key, status
+         )
+         VALUES (
+           $1, $2, 'seed-thread-1', 'propose_task_reassignment',
+           'task', $3,
+           '{"expectedVersion": 1, "status": "in_review", "reason": "Optimistic locking implementation is ready for peer review."}'::jsonb,
+           '{"status": "in_progress", "version": 1}'::jsonb,
+           'seed:proposal:task-a1:v1',
+           'pending'
+         )
+         ON CONFLICT (idempotency_key) DO NOTHING`,
+        [DEMO_ORG_A_ID, PM_A_ID, TASK_A1_ID],
+      );
     });
 
     const embeddingProvider = createEmbeddingProvider(config);

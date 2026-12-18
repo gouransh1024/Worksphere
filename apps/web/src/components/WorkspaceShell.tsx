@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, CheckCircle2, FolderKanban, ShieldCheck, Users } from 'lucide-react';
+import { Bell, CheckCircle2, FolderKanban, FolderPlus, ShieldCheck, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -18,6 +18,19 @@ import type {
 import { AiAssistantPanel } from './AiAssistantPanel';
 import { ConflictDialog } from './ConflictDialog';
 
+const createProjectFormSchema = z.object({
+  key: z
+    .string()
+    .trim()
+    .min(2, 'Key must be 2–24 characters')
+    .max(24)
+    .regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, _ or - only'),
+  name: z.string().trim().min(2, 'Project name is required').max(180),
+  description: z.string().max(5000).default(''),
+  startDate: z.string().optional().default(''),
+  dueDate: z.string().optional().default(''),
+});
+
 const createTaskFormSchema = z.object({
   projectId: z.string().uuid('Select a project'),
   title: z.string().min(2, 'Task title is required').max(260),
@@ -25,7 +38,15 @@ const createTaskFormSchema = z.object({
   priority: z.enum(['low', 'medium', 'high', 'urgent']),
 });
 
+const createProposalFormSchema = z.object({
+  targetTaskId: z.string().uuid('Select a task'),
+  proposedStatus: z.enum(['todo', 'in_progress', 'in_review', 'blocked', 'done']),
+  reason: z.string().trim().min(3, 'Reason must be at least 3 characters').max(1000),
+});
+
+type CreateProjectForm = z.infer<typeof createProjectFormSchema>;
 type CreateTaskForm = z.infer<typeof createTaskFormSchema>;
+type CreateProposalForm = z.infer<typeof createProposalFormSchema>;
 
 interface WorkspaceShellProps {
   session: AuthSession;
@@ -34,16 +55,43 @@ interface WorkspaceShellProps {
 
 type TabId = 'board' | 'analytics' | 'proposals' | 'audit';
 
+interface AnalyticsPayload {
+  summary: {
+    total_tasks: number;
+    todo_count: number;
+    in_progress_count: number;
+    in_review_count: number;
+    blocked_count: number;
+    done_count: number;
+    overdue_count: number;
+    active_projects: number;
+  };
+  pythonAnalytics?: {
+    completion_rate: number;
+    health_score: number;
+    avg_cycle_time_hours: number;
+    anomalies: string[];
+    workload: Array<{
+      assignee_id: string;
+      active_tasks: number;
+      blocked_tasks: number;
+      done_tasks: number;
+    }>;
+    data_source: string;
+  } | null;
+}
+
 export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
   const queryClient = useQueryClient();
   const { user, accessToken } = session;
   const isAuditor = user.role === 'auditor';
+  const canCreateProject =
+    user.role === 'org_owner' ||
+    user.role === 'project_manager' ||
+    user.role === 'platform_admin';
   const canAudit =
     user.role === 'auditor' || user.role === 'org_owner' || user.role === 'platform_admin';
-  const canApproveAi =
-    user.role === 'project_manager' ||
-    user.role === 'org_owner' ||
-    user.role === 'platform_admin';
+  const canApproveAi = canCreateProject;
 
   const [activeTab, setActiveTab] = useState<TabId>('board');
   const [highlightedTaskId, setHighlightedTaskId] = useState<string | null>(null);
@@ -53,6 +101,7 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     latestTask: TaskItem;
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [triageHint, setTriageHint] = useState<string | null>(null);
 
   const projectsQuery = useQuery({
@@ -68,17 +117,7 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
   const analyticsQuery = useQuery({
     queryKey: ['analytics', user.orgId],
     queryFn: () =>
-      apiRequest<{
-        summary: {
-          total_tasks: number;
-          todo_count: number;
-          in_progress_count: number;
-          blocked_count: number;
-          done_count: number;
-          overdue_count: number;
-          active_projects: number;
-        };
-      }>('/api/v1/analytics/summary', { token: accessToken }),
+      apiRequest<AnalyticsPayload>('/api/v1/analytics/summary', { token: accessToken }),
   });
 
   const notificationsQuery = useQuery({
@@ -115,7 +154,6 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
       }),
   });
 
-  // Tenant-scoped SSE subscription using fetch stream with Authorization header
   useEffect(() => {
     const controller = new AbortController();
     let mounted = true;
@@ -138,7 +176,12 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          if (buffer.includes('task.') || buffer.includes('project.') || buffer.includes('notification.')) {
+          if (
+            buffer.includes('task.') ||
+            buffer.includes('project.') ||
+            buffer.includes('notification.')
+          ) {
+            void queryClient.invalidateQueries({ queryKey: ['projects', user.orgId] });
             void queryClient.invalidateQueries({ queryKey: ['tasks', user.orgId] });
             void queryClient.invalidateQueries({ queryKey: ['notifications', user.orgId] });
             void queryClient.invalidateQueries({ queryKey: ['analytics', user.orgId] });
@@ -159,6 +202,11 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     };
   }, [accessToken, queryClient, user.orgId]);
 
+  const projectForm = useForm<CreateProjectForm>({
+    resolver: zodResolver(createProjectFormSchema),
+    defaultValues: { key: '', name: '', description: '', startDate: '', dueDate: '' },
+  });
+
   const taskForm = useForm<CreateTaskForm>({
     resolver: zodResolver(createTaskFormSchema),
     defaultValues: {
@@ -169,6 +217,15 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     },
   });
 
+  const proposalForm = useForm<CreateProposalForm>({
+    resolver: zodResolver(createProposalFormSchema),
+    defaultValues: {
+      targetTaskId: tasksQuery.data?.tasks[0]?.id ?? '',
+      proposedStatus: 'in_review',
+      reason: '',
+    },
+  });
+
   useEffect(() => {
     const firstProjectId = projectsQuery.data?.projects[0]?.id;
     if (firstProjectId && !taskForm.getValues('projectId')) {
@@ -176,18 +233,83 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     }
   }, [projectsQuery.data, taskForm]);
 
+  useEffect(() => {
+    const firstTaskId = tasksQuery.data?.tasks[0]?.id;
+    if (firstTaskId && !proposalForm.getValues('targetTaskId')) {
+      proposalForm.setValue('targetTaskId', firstTaskId);
+    }
+  }, [tasksQuery.data, proposalForm]);
+
+  const handleCreateProject = async (values: CreateProjectForm) => {
+    setStatusMessage(null);
+    setErrorBanner(null);
+    try {
+      const res = await apiRequest<{ project: ProjectItem }>('/api/v1/projects', {
+        method: 'POST',
+        token: accessToken,
+        body: {
+          key: values.key.toUpperCase(),
+          name: values.name,
+          description: values.description,
+          startDate: values.startDate || null,
+          dueDate: values.dueDate || null,
+        },
+      });
+      projectForm.reset({ key: '', name: '', description: '', startDate: '', dueDate: '' });
+      taskForm.setValue('projectId', res.project.id);
+      setStatusMessage(`Created project "${res.project.key} — ${res.project.name}".`);
+      await queryClient.invalidateQueries({ queryKey: ['projects', user.orgId] });
+      await queryClient.invalidateQueries({ queryKey: ['analytics', user.orgId] });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create project');
+    }
+  };
+
   const handleCreateTask = async (values: CreateTaskForm) => {
     setStatusMessage(null);
-    const res = await apiRequest<{ task: TaskItem }>('/api/v1/tasks', {
-      method: 'POST',
-      token: accessToken,
-      body: values,
-    });
-    taskForm.reset({ projectId: values.projectId, title: '', description: '', priority: 'medium' });
-    setTriageHint(null);
-    setStatusMessage(`Created task "${res.task.title}" (v${res.task.version})`);
-    await queryClient.invalidateQueries({ queryKey: ['tasks', user.orgId] });
-    await queryClient.invalidateQueries({ queryKey: ['analytics', user.orgId] });
+    setErrorBanner(null);
+    try {
+      const res = await apiRequest<{ task: TaskItem }>('/api/v1/tasks', {
+        method: 'POST',
+        token: accessToken,
+        body: values,
+      });
+      taskForm.reset({ projectId: values.projectId, title: '', description: '', priority: 'medium' });
+      setTriageHint(null);
+      setStatusMessage(`Created task "${res.task.title}" (v${res.task.version})`);
+      await queryClient.invalidateQueries({ queryKey: ['tasks', user.orgId] });
+      await queryClient.invalidateQueries({ queryKey: ['analytics', user.orgId] });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create task');
+    }
+  };
+
+  const handleCreateProposal = async (values: CreateProposalForm) => {
+    setStatusMessage(null);
+    setErrorBanner(null);
+    try {
+      await apiRequest('/api/v1/ai/proposals', {
+        method: 'POST',
+        token: accessToken,
+        body: {
+          agentThreadId: `ui-thread-${Date.now()}`,
+          toolName: 'propose_task_reassignment',
+          targetTaskId: values.targetTaskId,
+          proposedStatus: values.proposedStatus,
+          reason: values.reason,
+          idempotencyKey: `ui-proposal-${values.targetTaskId}-${Date.now()}`,
+        },
+      });
+      proposalForm.reset({
+        targetTaskId: values.targetTaskId,
+        proposedStatus: 'in_review',
+        reason: '',
+      });
+      setStatusMessage('Created AI HITL proposal awaiting human approval.');
+      await queryClient.invalidateQueries({ queryKey: ['ai-proposals', user.orgId] });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create proposal');
+    }
   };
 
   const handleRunAiTriage = async () => {
@@ -219,6 +341,7 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     overrideVersion?: number,
   ) => {
     setStatusMessage(null);
+    setErrorBanner(null);
     const expectedVersion = overrideVersion ?? task.version;
     try {
       const updated = await apiRequest<{ task: TaskItem }>(`/api/v1/tasks/${task.id}`, {
@@ -237,7 +360,7 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
           return;
         }
       }
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to update task');
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update task');
     }
   };
 
@@ -245,20 +368,52 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
     proposalId: string,
     decision: 'approve' | 'reject' | 'compensate',
   ) => {
-    await apiRequest(`/api/v1/ai/proposals/${proposalId}/decision`, {
-      method: 'POST',
-      token: accessToken,
-      body: { decision },
-    });
-    await queryClient.invalidateQueries({ queryKey: ['ai-proposals', user.orgId] });
-    await queryClient.invalidateQueries({ queryKey: ['tasks', user.orgId] });
-    setStatusMessage(`Proposal ${decision} recorded with HITL audit trail.`);
+    setErrorBanner(null);
+    try {
+      await apiRequest(`/api/v1/ai/proposals/${proposalId}/decision`, {
+        method: 'POST',
+        token: accessToken,
+        body: { decision },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['ai-proposals', user.orgId] });
+      await queryClient.invalidateQueries({ queryKey: ['tasks', user.orgId] });
+      await queryClient.invalidateQueries({ queryKey: ['analytics', user.orgId] });
+      setStatusMessage(`Proposal ${decision} recorded with HITL audit trail.`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to apply proposal decision');
+    }
   };
 
   const projects = projectsQuery.data?.projects ?? [];
   const tasks = tasksQuery.data?.tasks ?? [];
   const notifications = notificationsQuery.data?.notifications ?? [];
   const unreadCount = notifications.filter((n) => !n.read_at).length;
+
+  const summary = analyticsQuery.data?.summary;
+  const totalTasks = summary?.total_tasks ?? tasks.length;
+  const doneCount = summary?.done_count ?? 0;
+  const blockedCount = summary?.blocked_count ?? 0;
+  const overdueCount = summary?.overdue_count ?? 0;
+  const completionPct =
+    summary && totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : 0;
+  const computedHealth =
+    analyticsQuery.data?.pythonAnalytics?.health_score ??
+    Math.max(
+      0,
+      Math.round(
+        100 -
+          (totalTasks > 0 ? (blockedCount / totalTasks) * 45 : 0) -
+          (totalTasks > 0 ? (overdueCount / totalTasks) * 40 : 0),
+      ),
+    );
+
+  const statusBreakdown = [
+    { label: 'To Do', count: summary?.todo_count ?? 0, color: 'bg-slate-400' },
+    { label: 'In Progress', count: summary?.in_progress_count ?? 0, color: 'bg-blue-600' },
+    { label: 'In Review', count: summary?.in_review_count ?? 0, color: 'bg-indigo-600' },
+    { label: 'Blocked', count: blockedCount, color: 'bg-red-600' },
+    { label: 'Done', count: doneCount, color: 'bg-emerald-600' },
+  ];
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -375,8 +530,123 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
             </div>
           )}
 
+          {errorBanner && (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800">
+              {errorBanner}
+            </div>
+          )}
+
           {activeTab === 'board' && (
             <>
+              {canCreateProject && (
+                <section aria-labelledby="create-project-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <FolderPlus className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    <h2 id="create-project-heading" className="text-sm font-semibold text-slate-900">
+                      Create New Project
+                    </h2>
+                  </div>
+                  <form onSubmit={projectForm.handleSubmit(handleCreateProject)} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="proj-key" className="block text-xs font-medium text-slate-700">
+                        Project Key
+                      </label>
+                      <input
+                        id="proj-key"
+                        type="text"
+                        placeholder="e.g. PLAT"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs uppercase"
+                        {...projectForm.register('key')}
+                      />
+                      {projectForm.formState.errors.key && (
+                        <p className="mt-1 text-[11px] text-red-700">{projectForm.formState.errors.key.message}</p>
+                      )}
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="proj-name" className="block text-xs font-medium text-slate-700">
+                        Project Name
+                      </label>
+                      <input
+                        id="proj-name"
+                        type="text"
+                        placeholder="e.g. Q1 Security Hardening"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        {...projectForm.register('name')}
+                      />
+                      {projectForm.formState.errors.name && (
+                        <p className="mt-1 text-[11px] text-red-700">{projectForm.formState.errors.name.message}</p>
+                      )}
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label htmlFor="proj-desc" className="block text-xs font-medium text-slate-700">
+                        Description
+                      </label>
+                      <input
+                        id="proj-desc"
+                        type="text"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        {...projectForm.register('description')}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="proj-start" className="block text-xs font-medium text-slate-700">
+                        Start Date
+                      </label>
+                      <input
+                        id="proj-start"
+                        type="date"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        {...projectForm.register('startDate')}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="proj-due" className="block text-xs font-medium text-slate-700">
+                        Due Date
+                      </label>
+                      <input
+                        id="proj-due"
+                        type="date"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        {...projectForm.register('dueDate')}
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="submit"
+                        disabled={projectForm.formState.isSubmitting}
+                        className="w-full rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {projectForm.formState.isSubmitting ? 'Creating...' : 'Create Project'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              )}
+
+              <section aria-labelledby="projects-list-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 id="projects-list-heading" className="text-sm font-semibold text-slate-900">
+                  Projects ({projects.length})
+                </h2>
+                {projects.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-500">No projects in this organisation yet.</p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {projects.map((p) => (
+                      <div key={p.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded bg-blue-100 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-800">
+                            {p.key}
+                          </span>
+                          <span className="text-[11px] font-medium uppercase text-slate-600">{p.status}</span>
+                        </div>
+                        <p className="mt-1.5 text-sm font-semibold text-slate-900">{p.name}</p>
+                        {p.description && <p className="mt-0.5 text-xs text-slate-600">{p.description}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
               {!isAuditor && (
                 <section aria-labelledby="create-task-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                   <h2 id="create-task-heading" className="text-sm font-semibold text-slate-900">
@@ -531,70 +801,199 @@ export function WorkspaceShell({ session, onLogout }: WorkspaceShellProps) {
           )}
 
           {activeTab === 'analytics' && (
-            <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              {[
-                { label: 'Active Projects', value: analyticsQuery.data?.summary.active_projects ?? 0 },
-                { label: 'Total Tasks', value: analyticsQuery.data?.summary.total_tasks ?? 0 },
-                { label: 'Blocked', value: analyticsQuery.data?.summary.blocked_count ?? 0 },
-                { label: 'Done', value: analyticsQuery.data?.summary.done_count ?? 0 },
-              ].map((stat) => (
-                <div key={stat.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <p className="text-xs text-slate-600">{stat.label}</p>
-                  <p className="mt-1 text-2xl font-bold text-slate-900">{stat.value}</p>
+            <div className="space-y-6">
+              <section aria-label="Delivery KPIs" className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                {[
+                  { label: 'Active Projects', value: summary?.active_projects ?? projects.length },
+                  { label: 'Total Tasks', value: totalTasks },
+                  { label: 'Completion Rate', value: `${completionPct}%` },
+                  { label: 'Health Score', value: `${computedHealth}/100` },
+                  { label: 'Blocked Tasks', value: blockedCount },
+                  { label: 'Overdue Tasks', value: overdueCount },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <p className="text-xs text-slate-600">{stat.label}</p>
+                    <p className="mt-1 text-2xl font-bold text-slate-900">{stat.value}</p>
+                  </div>
+                ))}
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">Task Status Distribution</h2>
+                <div className="mt-4 space-y-3">
+                  {statusBreakdown.map((item) => {
+                    const pct = totalTasks > 0 ? Math.round((item.count / totalTasks) * 100) : 0;
+                    return (
+                      <div key={item.label} className="space-y-1">
+                        <div className="flex justify-between text-xs text-slate-700">
+                          <span className="font-medium">{item.label}</span>
+                          <span>
+                            {item.count} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${item.color}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </section>
+              </section>
+
+              <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Python AI Delivery & Anomaly Insights
+                </h2>
+                {analyticsQuery.data?.pythonAnalytics ? (
+                  <div className="mt-3 space-y-3 text-xs text-slate-700">
+                    <p>
+                      Source: <span className="font-mono font-semibold">{analyticsQuery.data.pythonAnalytics.data_source}</span> ·
+                      Avg Cycle Time: <span className="font-semibold">{analyticsQuery.data.pythonAnalytics.avg_cycle_time_hours}h</span>
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {analyticsQuery.data.pythonAnalytics.anomalies.length === 0 ? (
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800">
+                          No delivery anomalies detected
+                        </span>
+                      ) : (
+                        analyticsQuery.data.pythonAnalytics.anomalies.map((a) => (
+                          <span key={a} className="rounded-full bg-amber-100 px-2.5 py-1 font-medium text-amber-900">
+                            {a}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-600">
+                    Live PostgreSQL summary active; Python AI enrichment service is currently offline or warming up.
+                  </p>
+                )}
+              </section>
+            </div>
           )}
 
           {activeTab === 'proposals' && (
-            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-slate-900">Agent Write Proposals</h2>
-              </div>
-              <ul className="mt-3 divide-y divide-slate-200">
-                {(proposalsQuery.data?.proposals ?? []).map((p) => (
-                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+            <div className="space-y-6">
+              {!isAuditor && (
+                <section aria-labelledby="propose-hitl-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h2 id="propose-hitl-heading" className="text-sm font-semibold text-slate-900">
+                    Propose AI Task Action (HITL Gate)
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Creates a governed write proposal requiring manager/owner approval before mutating task state.
+                  </p>
+                  <form onSubmit={proposalForm.handleSubmit(handleCreateProposal)} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <p className="font-semibold text-slate-900">
-                        {p.action_type} · <span className="uppercase">{p.status}</span>
-                      </p>
-                      <p className="text-slate-600">{p.payload_json?.reason}</p>
-                    </div>
-                    {canApproveAi && p.status === 'pending' && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleProposalDecision(p.id, 'approve')}
-                          className="rounded bg-emerald-700 px-2.5 py-1 font-medium text-white"
-                        >
-                          Approve & Execute
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleProposalDecision(p.id, 'reject')}
-                          className="rounded border border-slate-300 px-2.5 py-1 font-medium"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    )}
-                    {canApproveAi && p.status === 'executed' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleProposalDecision(p.id, 'compensate')}
-                        className="rounded border border-amber-400 bg-amber-50 px-2.5 py-1 font-medium text-amber-900"
+                      <label htmlFor="prop-task" className="block text-xs font-medium text-slate-700">
+                        Target Task
+                      </label>
+                      <select
+                        id="prop-task"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs"
+                        {...proposalForm.register('targetTaskId')}
                       >
-                        Rollback / Compensate
+                        {tasks.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.title} ({t.status})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="prop-status" className="block text-xs font-medium text-slate-700">
+                        Proposed Status
+                      </label>
+                      <select
+                        id="prop-status"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs"
+                        {...proposalForm.register('proposedStatus')}
+                      >
+                        <option value="todo">To Do</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="in_review">In Review</option>
+                        <option value="blocked">Blocked</option>
+                        <option value="done">Done</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="prop-reason" className="block text-xs font-medium text-slate-700">
+                        Justification
+                      </label>
+                      <input
+                        id="prop-reason"
+                        type="text"
+                        placeholder="e.g. Ready for code review after unit tests passed"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-xs"
+                        {...proposalForm.register('reason')}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <button
+                        type="submit"
+                        disabled={proposalForm.formState.isSubmitting || tasks.length === 0}
+                        className="rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                      >
+                        Submit Proposal for Approval
                       </button>
-                    )}
-                  </li>
-                ))}
-                {(proposalsQuery.data?.proposals ?? []).length === 0 && (
-                  <li className="py-4 text-xs text-slate-500">No AI proposals queued.</li>
-                )}
-              </ul>
-            </section>
+                    </div>
+                  </form>
+                </section>
+              )}
+
+              <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-slate-900">Agent Write Proposals</h2>
+                </div>
+                <ul className="mt-3 divide-y divide-slate-200">
+                  {(proposalsQuery.data?.proposals ?? []).map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {p.action_type} · <span className="uppercase">{p.status}</span>
+                          {p.payload_json?.status ? ` → ${p.payload_json.status}` : ''}
+                        </p>
+                        <p className="text-slate-600">{p.payload_json?.reason}</p>
+                      </div>
+                      {canApproveAi && p.status === 'pending' && (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleProposalDecision(p.id, 'approve')}
+                            className="rounded bg-emerald-700 px-2.5 py-1 font-medium text-white"
+                          >
+                            Approve & Execute
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleProposalDecision(p.id, 'reject')}
+                            className="rounded border border-slate-300 px-2.5 py-1 font-medium"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                      {canApproveAi && p.status === 'executed' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleProposalDecision(p.id, 'compensate')}
+                          className="rounded border border-amber-400 bg-amber-50 px-2.5 py-1 font-medium text-amber-900"
+                        >
+                          Rollback / Compensate
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                  {(proposalsQuery.data?.proposals ?? []).length === 0 && (
+                    <li className="py-4 text-xs text-slate-500">No AI proposals queued.</li>
+                  )}
+                </ul>
+              </section>
+            </div>
           )}
 
           {activeTab === 'audit' && canAudit && (

@@ -21,7 +21,9 @@ describe('RBAC, AI Security & LLM Gateway', () => {
     expect(hasPermission('auditor', 'project:write')).toBe(false);
     expect(hasPermission('auditor', 'ai:approve_action')).toBe(false);
     expect(hasPermission('team_member', 'task:write')).toBe(true);
+    expect(hasPermission('team_member', 'project:write')).toBe(false);
     expect(hasPermission('team_member', 'audit:read')).toBe(false);
+    expect(hasPermission('project_manager', 'project:write')).toBe(true);
     expect(hasPermission('project_manager', 'ai:approve_action')).toBe(true);
   });
 
