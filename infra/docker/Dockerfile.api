@@ -17,10 +17,10 @@ COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/services/api/package.json ./services/api/package.json
 COPY --from=builder /app/services/api/dist ./services/api/dist
-COPY --from=builder /app/services/api/src/db/migrations ./services/api/dist/src/db/migrations
+COPY --from=builder /app/services/api/src/db/migrations ./services/api/dist/db/migrations
 COPY --from=builder /app/prompts ./prompts
 RUN mkdir -p /app/.local-storage && chown -R worksphere:worksphere /app
 USER worksphere
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:4000/health || exit 1
-CMD ["node", "services/api/dist/src/server.js"]
+CMD ["node", "services/api/dist/server.js"]

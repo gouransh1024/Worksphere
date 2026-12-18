@@ -37,8 +37,8 @@ services:
     name: worksphere-api
     runtime: node
     plan: free
-    buildCommand: npm ci && npm --workspace=services/api run build
-    startCommand: node services/api/dist/src/db/migrate.js && node services/api/dist/src/server.js
+    buildCommand: npm ci --include=dev --workspace=services/api && npm --workspace=services/api run build
+    startCommand: node services/api/dist/db/migrate.js && node services/api/dist/server.js
     healthCheckPath: /ready
     envVars:
       - key: NODE_ENV
