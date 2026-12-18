@@ -1,0 +1,11 @@
+# WorkSphere Repository Ownership
+*                                @worksphere/platform-team
+/services/api/src/db/            @worksphere/data-platform
+/services/api/src/middleware/    @worksphere/security-team
+/services/api/src/ai/            @worksphere/ai-platform
+/services/python-ai/             @worksphere/ai-platform
+/packages/worksphere_processor/  @worksphere/data-platform
+/prompts/                        @worksphere/ai-platform @worksphere/security-team
+/evals/                          @worksphere/ai-platform
+/infra/                          @worksphere/sre-team
+/.github/                        @worksphere/sre-team

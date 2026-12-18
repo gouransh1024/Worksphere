@@ -1,0 +1,136 @@
+# Production-like Compose configuration:
+# - Private internal network for Postgres, Redis, and Python-AI (no public ports exposed)
+# - Caddy reverse proxy terminating HTTPS/TLS
+# - Resource limits and non-root containers
+networks:
+  worksphere_edge:
+    driver: bridge
+  worksphere_private:
+    driver: bridge
+    internal: true
+
+services:
+  caddy:
+    image: caddy:2.9-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - worksphere_edge
+    depends_on:
+      - web
+      - api
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: always
+    environment:
+      POSTGRES_USER: ${PGUSER}
+      POSTGRES_PASSWORD: ${PGPASSWORD}
+      POSTGRES_DB: ${PGDATABASE}
+    volumes:
+      - worksphere_pgdata_prod:/var/lib/postgresql/data
+    networks:
+      - worksphere_private
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER} -d ${PGDATABASE}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7.4-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - worksphere_redisdata_prod:/data
+    networks:
+      - worksphere_private
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.api
+    restart: always
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      QUEUE_DRIVER: bullmq
+      PYTHON_AI_URL: http://python-ai:8000
+    networks:
+      - worksphere_edge
+      - worksphere_private
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.api
+    restart: always
+    command: ["node", "services/api/dist/src/worker.js"]
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      QUEUE_DRIVER: bullmq
+    networks:
+      - worksphere_private
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  python-ai:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.python-ai
+    restart: always
+    env_file:
+      - ../.env
+    networks:
+      - worksphere_private
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.web
+    restart: always
+    networks:
+      - worksphere_edge
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+volumes:
+  caddy_data:
+  caddy_config:
+  worksphere_pgdata_prod:
+  worksphere_redisdata_prod:

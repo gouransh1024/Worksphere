@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "worksphere-processor"
+version = "0.1.0"
+description = "Memory-safe streaming export processor and resumable AI ingestion pipeline for WorkSphere"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.10.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

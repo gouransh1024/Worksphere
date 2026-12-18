@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "search_project_tasks",
+  "version": "1.0.0",
+  "mode": "read",
+  "requiresApproval": false,
+  "allowedRoles": ["platform_admin", "org_owner", "project_manager", "team_member", "auditor"],
+  "description": "Search authorized tasks within the caller's organisation using pgvector or SQL filters.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["query"],
+    "properties": {
+      "query": { "type": "string", "minLength": 1, "maxLength": 500 },
+      "status": {
+        "type": "string",
+        "enum": ["todo", "in_progress", "in_review", "blocked", "done"]
+      },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 20, "default": 5 }
+    }
+  }
+}

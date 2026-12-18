@@ -1,0 +1,23 @@
+{
+  "name": "worksphere",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WorkSphere: Multi-Tenant B2B SaaS & Agentic Workflow Platform",
+  "workspaces": [
+    "apps/*",
+    "services/api"
+  ],
+  "scripts": {
+    "dev": "node scripts/run-local.mjs",
+    "db:migrate": "npm --workspace=services/api run db:migrate",
+    "db:seed": "npm --workspace=services/api run db:seed",
+    "typecheck": "npm --workspace=services/api run typecheck && npm --workspace=apps/web run typecheck",
+    "test": "npm --workspace=services/api run test",
+    "test:integration": "npm --workspace=services/api run test:integration",
+    "test:web": "npm --workspace=apps/web run test",
+    "build:web": "npm --workspace=apps/web run build"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs & Local runtime state
+.next/
+out/
+coverage/
+*.tsbuildinfo
+.local-pgdata/
+.local-storage/
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db
+
+# Informational-only files kept locally but excluded from GitHub
+docs/
+postman/
+apps/web/README.md
+services/python-ai/README.md
+packages/worksphere_processor/README.md
+prompts/README.md
+evals/README.md
+.github/README.md

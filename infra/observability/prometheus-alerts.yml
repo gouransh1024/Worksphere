@@ -1,0 +1,26 @@
+groups:
+  - name: worksphere-core-and-ai-alerts
+    rules:
+      - alert: WorkSphereApiHighErrorRate
+        expr: sum(rate(worksphere_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(worksphere_http_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WorkSphere API 5xx error rate above 5%"
+
+      - alert: WorkSphereAiLatencySpike
+        expr: histogram_quantile(0.95, sum(rate(worksphere_ai_latency_seconds_bucket[5m])) by (le)) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WorkSphere AI p95 latency exceeded 5 seconds"
+
+      - alert: WorkSphereAiCostSpike
+        expr: increase(worksphere_ai_estimated_cost_usd_total[1h]) > 25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hourly estimated AI spend exceeded $25 threshold"

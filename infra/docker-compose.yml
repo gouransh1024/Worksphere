@@ -1,0 +1,130 @@
+networks:
+  worksphere_internal:
+    driver: bridge
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: worksphere-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-worksphere}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-worksphere_dev_password}
+      POSTGRES_DB: ${PGDATABASE:-worksphere}
+    ports:
+      - "${PGPORT:-5432}:5432"
+    volumes:
+      - worksphere_pgdata:/var/lib/postgresql/data
+    networks:
+      - worksphere_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-worksphere} -d ${PGDATABASE:-worksphere}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: worksphere-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - worksphere_redisdata:/data
+    networks:
+      - worksphere_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: worksphere-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-worksphere_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-worksphere_minio_pass}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - worksphere_miniodata:/data
+    networks:
+      - worksphere_internal
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.api
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://${PGUSER:-worksphere}:${PGPASSWORD:-worksphere_dev_password}@postgres:5432/${PGDATABASE:-worksphere}
+      REDIS_URL: redis://redis:6379
+      QUEUE_DRIVER: bullmq
+      PYTHON_AI_URL: http://python-ai:8000
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - worksphere_internal
+
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.api
+    command: ["node", "services/api/dist/src/worker.js"]
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://${PGUSER:-worksphere}:${PGPASSWORD:-worksphere_dev_password}@postgres:5432/${PGDATABASE:-worksphere}
+      REDIS_URL: redis://redis:6379
+      QUEUE_DRIVER: bullmq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - worksphere_internal
+
+  python-ai:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.python-ai
+    environment:
+      DATABASE_URL: postgresql://${PGUSER:-worksphere}:${PGPASSWORD:-worksphere_dev_password}@postgres:5432/${PGDATABASE:-worksphere}
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - worksphere_internal
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    networks:
+      - worksphere_internal
+
+volumes:
+  worksphere_pgdata:
+  worksphere_redisdata:
+  worksphere_miniodata:

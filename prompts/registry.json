@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0.0",
+  "owner": "@worksphere/ai-platform",
+  "prompts": {
+    "assistant-qa": {
+      "activeVersion": "1.0.0",
+      "rollbackVersion": "1.0.0",
+      "file": "assistant-qa.v1.json",
+      "changelog": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-18",
+          "author": "platform-architect",
+          "rationale": "Initial grounded Q&A prompt enforcing citation-only claims and injection refusal."
+        }
+      ]
+    },
+    "task-triage": {
+      "activeVersion": "1.0.0",
+      "rollbackVersion": "1.0.0",
+      "file": "task-triage.v1.json",
+      "changelog": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-18",
+          "author": "platform-architect",
+          "rationale": "Initial structured JSON task classification and summarization prompt."
+        }
+      ]
+    }
+  }
+}

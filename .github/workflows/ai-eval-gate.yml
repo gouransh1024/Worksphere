@@ -1,0 +1,28 @@
+name: AI Quality & Safety Gates
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  deterministic-ai-evals:
+    runs-on: ubuntu-latest
+    env:
+      AI_ENABLED: "true"
+      AI_PROVIDER: "mock"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e "packages/worksphere_processor[dev]" -e "services/python-ai[dev]"
+      - run: python evals/run_evals.py
+
+  live-provider-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Manual live-provider smoke test gated behind OPENAI_API_KEY secret"

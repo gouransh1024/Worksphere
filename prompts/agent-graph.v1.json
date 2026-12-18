@@ -1,0 +1,17 @@
+{
+  "id": "worksphere-workflow-agent",
+  "version": "1.0.0",
+  "owner": "@worksphere/ai-platform",
+  "maxIterations": 5,
+  "checkpointStore": "postgresql:agent_checkpoints",
+  "nodes": ["plan", "retrieve", "evaluate", "propose_write", "hitl_interrupt", "respond", "escalate"],
+  "edges": [
+    { "from": "plan", "to": "retrieve" },
+    { "from": "retrieve", "to": "evaluate" },
+    { "from": "evaluate", "to": "propose_write", "condition": "requires_task_mutation" },
+    { "from": "evaluate", "to": "respond", "condition": "read_only_sufficient" },
+    { "from": "evaluate", "to": "escalate", "condition": "max_iterations_or_low_confidence" },
+    { "from": "propose_write", "to": "hitl_interrupt" },
+    { "from": "hitl_interrupt", "to": "respond", "condition": "human_approved_or_rejected" }
+  ]
+}

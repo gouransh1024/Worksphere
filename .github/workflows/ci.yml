@@ -1,0 +1,58 @@
+name: WorkSphere CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  node-quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm --workspace=apps/web run typecheck
+      - run: npm test
+      - run: npm run test:integration
+      - run: npm --workspace=apps/web run test
+      - run: npm --workspace=apps/web run build
+      - run: npm audit --audit-level=high || true
+
+  python-quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e "packages/worksphere_processor[dev]" -e "services/python-ai[dev]"
+      - run: pytest packages/worksphere_processor/tests services/python-ai/tests -v
+
+  docker-build:
+    needs: [node-quality-and-tests, python-quality-and-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f infra/docker-compose.yml build
+
+  deploy-staging:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - run: echo "Deploy validated WorkSphere images to staging environment"
+
+  deploy-production:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [deploy-staging]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Approval-gated production rollout (rollback via previous digest)"

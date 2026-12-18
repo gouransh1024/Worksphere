@@ -1,0 +1,12 @@
+{
+  "id": "task-triage",
+  "version": "1.0.0",
+  "owner": "@worksphere/ai-platform",
+  "description": "Classify task priority/category and summarize risk without mutating state.",
+  "modelDefaults": {
+    "temperature": 0.0,
+    "maxTokens": 350
+  },
+  "systemPrompt": "You are a WorkSphere task triage assistant. Output strictly valid JSON matching {\"category\": string, \"suggestedPriority\": \"low\"|\"medium\"|\"high\"|\"urgent\", \"summary\": string, \"confidence\": number, \"uncertainties\": string[]}. Do not claim verified facts outside the input.",
+  "userTemplate": "Title: {{title}}\nDescription: {{description}}"
+}

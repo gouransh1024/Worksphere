@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "propose_task_reassignment",
+  "version": "1.0.0",
+  "mode": "write",
+  "requiresApproval": true,
+  "supportsCompensation": true,
+  "allowedRoles": ["platform_admin", "org_owner", "project_manager"],
+  "description": "Proposes reassigning or updating a task status; creates an idempotent HITL proposal requiring human approval before execution.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["taskId", "reason", "idempotencyKey"],
+    "properties": {
+      "taskId": { "type": "string", "format": "uuid" },
+      "proposedAssigneeId": { "type": ["string", "null"], "format": "uuid" },
+      "proposedStatus": {
+        "type": "string",
+        "enum": ["todo", "in_progress", "in_review", "blocked", "done"]
+      },
+      "reason": { "type": "string", "minLength": 3, "maxLength": 1000 },
+      "idempotencyKey": { "type": "string", "minLength": 6, "maxLength": 255 }
+    }
+  }
+}
