@@ -73,24 +73,5 @@ services:
         value: "true"
       - key: AI_PROVIDER
         value: "mock"
-
-  - type: worker
-    name: worksphere-worker
-    runtime: node
-    plan: starter
-    buildCommand: npm ci && npm --workspace=services/api run build
-    startCommand: node services/api/dist/src/worker.js
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DATABASE_URL
-        fromDatabase:
-          name: worksphere-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: worksphere-redis
-          property: connectionString
-      - key: QUEUE_DRIVER
-        value: bullmq
+  # Note: worksphere-api runs BullMqNotificationQueue with startWorker=true in-process
+  # so the entire stack deploys on Render's free tier without requiring a paid worker plan.
