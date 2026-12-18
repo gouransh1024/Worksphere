@@ -38,7 +38,7 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci --include=dev --workspace=services/api && npm --workspace=services/api run build
-    startCommand: node services/api/dist/db/migrate.js && node services/api/dist/server.js
+    startCommand: node services/api/dist/db/migrate.js && node services/api/dist/db/seed.js && node services/api/dist/server.js
     healthCheckPath: /ready
     envVars:
       - key: NODE_ENV
