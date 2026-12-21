@@ -1,10 +1,10 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiClientError, apiRequest } from '@/lib/apiClient';
+import { ApiClientError, apiRequest, getApiBaseUrl } from '@/lib/apiClient';
 import type { AuthSession } from '@/lib/types';
 
 const loginSchema = z.object({
@@ -41,6 +41,39 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [apiStatus, setApiStatus] = useState<'checking' | 'ready' | 'waking'>('checking');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const slowTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setApiStatus((prev) => (prev === 'checking' ? 'waking' : prev));
+      }
+    }, 2500);
+
+    fetch(`${getApiBaseUrl()}/health`, { signal: controller.signal })
+      .then((res) => {
+        if (!cancelled) {
+          setApiStatus(res.ok ? 'ready' : 'waking');
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) {
+          setApiStatus('waking');
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(slowTimer);
+      });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(slowTimer);
+      controller.abort();
+    };
+  }, []);
 
   const loginForm = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
@@ -59,11 +92,31 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
         method: 'POST',
         body: values,
       });
+      setApiStatus('ready');
       onAuthenticated(session);
     } catch (err) {
-      setServerError(
-        err instanceof ApiClientError ? err.message : 'Unable to reach WorkSphere API',
-      );
+      if (err instanceof ApiClientError) {
+        setServerError(err.message);
+        return;
+      }
+      setApiStatus('waking');
+      setServerError('Backend is waking up from sleep — retrying once automatically...');
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        const session = await apiRequest<AuthSession>('/api/v1/auth/login', {
+          method: 'POST',
+          body: values,
+        });
+        setApiStatus('ready');
+        setServerError(null);
+        onAuthenticated(session);
+      } catch (retryErr) {
+        setServerError(
+          retryErr instanceof ApiClientError
+            ? retryErr.message
+            : 'WorkSphere API is still starting up (free-tier cold start takes ~20–45s). Please wait a moment and try again.',
+        );
+      }
     }
   };
 
@@ -74,11 +127,31 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
         method: 'POST',
         body: values,
       });
+      setApiStatus('ready');
       onAuthenticated(session);
     } catch (err) {
-      setServerError(
-        err instanceof ApiClientError ? err.message : 'Unable to register organisation',
-      );
+      if (err instanceof ApiClientError) {
+        setServerError(err.message);
+        return;
+      }
+      setApiStatus('waking');
+      setServerError('Backend is waking up from sleep — retrying once automatically...');
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        const session = await apiRequest<AuthSession>('/api/v1/auth/register', {
+          method: 'POST',
+          body: values,
+        });
+        setApiStatus('ready');
+        setServerError(null);
+        onAuthenticated(session);
+      } catch (retryErr) {
+        setServerError(
+          retryErr instanceof ApiClientError
+            ? retryErr.message
+            : 'WorkSphere API is still starting up (free-tier cold start takes ~20–45s). Please wait a moment and try again.',
+        );
+      }
     }
   };
 
@@ -95,6 +168,24 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
           <p className="mt-1 text-sm text-slate-600">
             Multi-tenant project management, RBAC governance, and grounded AI assistance.
           </p>
+          <div className="mt-3">
+            {apiStatus === 'ready' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                Backend ready
+              </span>
+            ) : apiStatus === 'waking' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
+                Waking up backend server (free tier ~20–40s)...
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-slate-400" aria-hidden="true" />
+                Connecting to backend...
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="mb-6 flex gap-2 rounded-lg bg-slate-100 p-1" role="tablist" aria-label="Authentication mode">
