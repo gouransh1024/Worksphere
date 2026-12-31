@@ -206,10 +206,11 @@ export function AiAssistantPanel({
                     <button
                       key={cit.sourceId}
                       type="button"
+                      title={`${cit.sourceType}: ${cit.title}`}
                       onClick={() => onSelectCitation(cit.sourceId)}
-                      className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800 hover:bg-blue-100"
+                      className="max-w-full truncate rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-left text-[11px] font-medium text-blue-800 hover:bg-blue-100"
                     >
-                      {cit.sourceType}: {cit.title.slice(0, 28)}
+                      {cit.sourceType}: {cit.title}
                     </button>
                   ))}
                 </div>

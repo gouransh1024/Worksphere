@@ -28,10 +28,20 @@ function l2Normalize(vec: Float64Array): number[] {
   return result;
 }
 
+function simpleStem(token: string): string {
+  if (token.length <= 3) return token;
+  if (token.endsWith('ies') && token.length > 4) return `${token.slice(0, -3)}y`;
+  if (token.endsWith('ing') && token.length > 5) return token.slice(0, -3);
+  if (token.endsWith('ed') && token.length > 4) return token.slice(0, -2);
+  if (token.endsWith('es') && token.length > 4) return token.slice(0, -2);
+  if (token.endsWith('s') && !token.endsWith('ss') && token.length > 3) return token.slice(0, -1);
+  return token;
+}
+
 /**
  * Deterministic offline embedding provider using SHA-256 feature hashing over normalized
- * tokens and character trigrams. Produces reproducible unit-norm vectors with meaningful
- * lexical similarity so CI and local tests run with zero external API dependencies.
+ * tokens, simple word stems, and character trigrams. Produces reproducible unit-norm vectors
+ * with meaningful lexical similarity so CI and local tests run with zero external API dependencies.
  */
 export class DeterministicMockEmbeddingProvider implements EmbeddingProvider {
   public readonly name = 'mock';
@@ -58,6 +68,12 @@ export class DeterministicMockEmbeddingProvider implements EmbeddingProvider {
 
     for (const token of tokens) {
       this.accumulateFeature(vec, `tok:${token}`, 2.0);
+      const stem = simpleStem(token);
+      if (stem !== token) {
+        this.accumulateFeature(vec, `stem:${stem}`, 1.8);
+      } else {
+        this.accumulateFeature(vec, `stem:${token}`, 1.0);
+      }
       if (token.length >= 3) {
         for (let i = 0; i <= token.length - 3; i += 1) {
           this.accumulateFeature(vec, `tri:${token.slice(i, i + 3)}`, 0.5);

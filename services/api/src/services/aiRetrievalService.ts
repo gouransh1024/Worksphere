@@ -47,15 +47,25 @@ export class AiRetrievalService {
       throw new Error('Embedding provider returned no query vector');
     }
 
-    const hits = await this.repository.searchSimilarChunks({
+    const rawHits = await this.repository.searchSimilarChunks({
       orgId: input.orgId,
       userRole: input.userRole,
       queryEmbedding,
       embeddingVersion: this.embeddingProvider.version,
-      limit: input.limit,
+      limit: Math.min(50, input.limit * 3),
       ...(input.sourceTypes !== undefined ? { sourceTypes: input.sourceTypes } : {}),
       ...(input.minScore !== undefined ? { minScore: input.minScore } : {}),
     });
+
+    // Deduplicate by sourceId, keeping the highest-similarity chunk per document.
+    const seenSources = new Set<string>();
+    const hits: VectorSearchHit[] = [];
+    for (const hit of rawHits) {
+      if (seenSources.has(hit.sourceId)) continue;
+      seenSources.add(hit.sourceId);
+      hits.push(hit);
+      if (hits.length >= input.limit) break;
+    }
 
     return {
       enabled: true,

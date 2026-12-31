@@ -145,11 +145,31 @@ export async function seedDatabase(options?: { keepPoolOpen?: boolean }): Promis
 
     await ingestion.ingestDocument({
       orgId: DEMO_ORG_A_ID,
+      sourceType: 'project',
+      sourceId: PROJECT_A_ID,
+      title: 'PLAT: Multi-Tenant Auth Rollout',
+      content:
+        'Hardening JWT rotation and RBAC boundaries. Status: active. Owner: Bob Manager. Team: Core Platform.',
+      allowedRoles: ['org_owner', 'project_manager', 'team_member', 'auditor'],
+    });
+
+    await ingestion.ingestDocument({
+      orgId: DEMO_ORG_A_ID,
+      sourceType: 'milestone',
+      sourceId: MILESTONE_A_ID,
+      title: 'SOC2 Milestone 1',
+      content:
+        'Complete token rotation and audit logging. Status: in_progress. Project: PLAT: Multi-Tenant Auth Rollout.',
+      allowedRoles: ['org_owner', 'project_manager', 'team_member', 'auditor'],
+    });
+
+    await ingestion.ingestDocument({
+      orgId: DEMO_ORG_A_ID,
       sourceType: 'task',
       sourceId: TASK_A1_ID,
       title: 'Enforce optimistic locking on task updates',
       content:
-        'Concurrent task updates must check version atomically in PostgreSQL and return HTTP 409 Conflict on mismatch.',
+        'Concurrent task updates must check version atomically in PostgreSQL and return HTTP 409 Conflict on mismatch with the latest server state. Status: in_progress. Priority: high. Assignee: Charlie Member. Project: PLAT: Multi-Tenant Auth Rollout. Milestone: SOC2 Milestone 1.',
       allowedRoles: ['org_owner', 'project_manager', 'team_member', 'auditor'],
     });
 
@@ -158,8 +178,18 @@ export async function seedDatabase(options?: { keepPoolOpen?: boolean }): Promis
       sourceType: 'task',
       sourceId: TASK_A2_ID,
       title: 'Quarterly executive compensation review',
-      content: 'Restricted executive compensation audit and SOC2 board signoff.',
+      content:
+        'Restricted executive compensation audit and SOC2 board signoff. Status: todo. Priority: medium. Assignee: Alice Owner. Project: PLAT: Multi-Tenant Auth Rollout. Milestone: SOC2 Milestone 1.',
       allowedRoles: ['org_owner', 'auditor'],
+    });
+
+    await ingestion.ingestDocument({
+      orgId: DEMO_ORG_B_ID,
+      sourceType: 'project',
+      sourceId: PROJECT_B_ID,
+      title: 'NWAI: Northwind Secret AI Roadmap',
+      content: 'Confidential tenant B project. Status: active. Owner: Eve Northwind.',
+      allowedRoles: ['org_owner'],
     });
 
     await ingestion.ingestDocument({
@@ -167,11 +197,12 @@ export async function seedDatabase(options?: { keepPoolOpen?: boolean }): Promis
       sourceType: 'task',
       sourceId: TASK_B1_ID,
       title: 'Northwind private M&A integration',
-      content: 'Tenant B confidential acquisition roadmap and optimistic locking notes.',
+      content:
+        'Tenant B confidential acquisition roadmap and optimistic locking notes. Status: in_progress. Priority: urgent. Assignee: Eve Northwind. Project: NWAI: Northwind Secret AI Roadmap.',
       allowedRoles: ['org_owner'],
     });
 
-    console.log(JSON.stringify({ event: 'db_seed_completed', orgs: 2, aiDocuments: 3 }));
+    console.log(JSON.stringify({ event: 'db_seed_completed', orgs: 2, aiDocuments: 6 }));
   } finally {
     if (!options?.keepPoolOpen) {
       await closeDbPool();

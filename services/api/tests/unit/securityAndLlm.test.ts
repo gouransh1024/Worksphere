@@ -98,4 +98,61 @@ describe('RBAC, AI Security & LLM Gateway', () => {
     });
     expect(empty.text.toLowerCase()).toContain('insufficient');
   });
+
+  it('strips duplicated titles and formats structured task summaries in mock RAG answers', async () => {
+    const config = loadConfig({ AI_PROVIDER: 'mock', AI_ENABLED: 'true' });
+    const gateway = new LlmGateway(config);
+
+    const overview = await gateway.generate({
+      orgId: '11111111-1111-4111-8111-111111111111',
+      promptId: 'assistant-qa',
+      variables: { userRole: 'org_owner', question: 'tell me about tasks', context: 'doc' },
+      contextChunks: [
+        {
+          sourceId: '66666666-6666-4666-8666-666666666661',
+          sourceType: 'task',
+          title: 'Enforce optimistic locking on task updates',
+          content:
+            'Enforce optimistic locking on task updates Concurrent task updates must check version atomically in PostgreSQL and return HTTP 409 Conflict. Status: in_progress. Priority: high. Assignee: Charlie Member.',
+        },
+        {
+          sourceId: '66666666-6666-4666-8666-666666666662',
+          sourceType: 'task',
+          title: 'Quarterly executive compensation review',
+          content:
+            'Quarterly executive compensation review Restricted executive compensation audit and SOC2 board signoff. Status: todo. Priority: medium. Assignee: Alice Owner.',
+        },
+      ],
+    });
+
+    expect(overview.text).toContain('Here are 2 authorized tasks');
+    expect(overview.text).not.toContain(
+      'Enforce optimistic locking on task updates: Enforce optimistic locking on task updates',
+    );
+    expect(overview.text).toContain('Status: in progress | Priority: high | Assignee: Charlie Member');
+    expect(overview.text).toContain('[source:66666666-6666-4666-8666-666666666661]');
+    expect(overview.text).toContain('[source:66666666-6666-4666-8666-666666666662]');
+
+    const highOnly = await gateway.generate({
+      orgId: '11111111-1111-4111-8111-111111111111',
+      promptId: 'assistant-qa',
+      variables: { userRole: 'org_owner', question: 'show high priority tasks', context: 'doc' },
+      contextChunks: [
+        {
+          sourceId: '66666666-6666-4666-8666-666666666661',
+          sourceType: 'task',
+          title: 'Enforce optimistic locking on task updates',
+          content: 'Concurrent updates return 409 Conflict. Status: in_progress. Priority: high.',
+        },
+        {
+          sourceId: '66666666-6666-4666-8666-666666666662',
+          sourceType: 'task',
+          title: 'Quarterly executive compensation review',
+          content: 'Restricted briefing. Status: todo. Priority: medium.',
+        },
+      ],
+    });
+    expect(highOnly.text).toContain('Enforce optimistic locking on task updates');
+    expect(highOnly.text).not.toContain('Quarterly executive compensation review');
+  });
 });

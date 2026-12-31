@@ -10,11 +10,19 @@ import {
 import { redactSensitiveData } from '../security/guard.js';
 import { PromptLoader } from './promptLoader.js';
 
+export interface LlmContextChunk {
+  sourceId: string;
+  sourceType?: string;
+  title: string;
+  content: string;
+  similarity?: number;
+}
+
 export interface LlmGenerateRequest {
   orgId: string;
   promptId: string;
   variables: Record<string, string>;
-  contextChunks?: Array<{ sourceId: string; title: string; content: string }>;
+  contextChunks?: LlmContextChunk[];
   maxTokens?: number;
   signal?: AbortSignal;
 }
@@ -42,13 +50,259 @@ export interface LlmProvider {
     maxTokens: number;
     timeoutMs: number;
     promptId: string;
-    contextChunks?: Array<{ sourceId: string; title: string; content: string }>;
+    contextChunks?: LlmContextChunk[];
     signal?: AbortSignal;
   }): Promise<{ text: string; promptTokens: number; completionTokens: number }>;
 }
 
 function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function normalizeForCompare(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function stripDuplicateTitle(title: string, content: string): string {
+  const cleaned = content.replace(/\s+/g, ' ').trim();
+  const trimmedTitle = title.trim();
+  if (!trimmedTitle) return cleaned;
+
+  const lowerCleaned = cleaned.toLowerCase();
+  const lowerTitle = trimmedTitle.toLowerCase();
+  if (lowerCleaned.startsWith(lowerTitle)) {
+    return cleaned.slice(trimmedTitle.length).replace(/^[\s:.\-–—]+/, '').trim();
+  }
+
+  // Fallback for minor punctuation/whitespace normalization differences
+  const normTitle = normalizeForCompare(trimmedTitle);
+  const words = cleaned.split(' ');
+  let prefixWords = 0;
+  let built = '';
+  for (let i = 0; i < words.length; i += 1) {
+    built = built ? `${built} ${words[i]}` : (words[i] ?? '');
+    if (normalizeForCompare(built) === normTitle) {
+      prefixWords = i + 1;
+      break;
+    }
+    if (normalizeForCompare(built).length > normTitle.length + 4) break;
+  }
+  if (prefixWords > 0) {
+    return words.slice(prefixWords).join(' ').replace(/^[\s:.\-–—]+/, '').trim();
+  }
+
+  return cleaned;
+}
+
+interface ParsedRecord {
+  sourceId: string;
+  sourceType: string;
+  title: string;
+  description: string;
+  status?: string;
+  priority?: string;
+  assignee?: string;
+  project?: string;
+  milestone?: string;
+  owner?: string;
+  team?: string;
+  similarity: number;
+}
+
+function parseChunkRecord(chunk: LlmContextChunk): ParsedRecord {
+  const body = stripDuplicateTitle(chunk.title, chunk.content);
+  const fieldPatterns: Array<{ key: keyof Pick<ParsedRecord, 'status' | 'priority' | 'assignee' | 'project' | 'milestone' | 'owner' | 'team'>; label: string }> = [
+    { key: 'status', label: 'Status' },
+    { key: 'priority', label: 'Priority' },
+    { key: 'assignee', label: 'Assignee' },
+    { key: 'project', label: 'Project' },
+    { key: 'milestone', label: 'Milestone' },
+    { key: 'owner', label: 'Owner' },
+    { key: 'team', label: 'Team' },
+  ];
+
+  const extracted: Partial<Record<(typeof fieldPatterns)[number]['key'], string>> = {};
+  let description = body;
+
+  const markerRegex = /\b(Status|Priority|Assignee|Project|Milestone|Owner|Team):\s*/gi;
+  const matches = [...body.matchAll(markerRegex)];
+  if (matches.length > 0 && matches[0]?.index !== undefined) {
+    description = body.slice(0, matches[0].index).replace(/[\s.|]+$/, '').trim();
+    for (let i = 0; i < matches.length; i += 1) {
+      const m = matches[i]!;
+      const label = (m[1] ?? '').toLowerCase();
+      const start = (m.index ?? 0) + m[0].length;
+      const end = i + 1 < matches.length ? (matches[i + 1]!.index ?? body.length) : body.length;
+      const rawVal = body.slice(start, end).replace(/[\s.|]+$/, '').trim();
+      const spec = fieldPatterns.find((p) => p.label.toLowerCase() === label);
+      if (spec && rawVal) {
+        extracted[spec.key] = rawVal;
+      }
+    }
+  }
+
+  return {
+    sourceId: chunk.sourceId,
+    sourceType: chunk.sourceType ?? 'record',
+    title: chunk.title.trim(),
+    description: description || chunk.title.trim(),
+    similarity: chunk.similarity ?? 0,
+    ...(extracted.status ? { status: extracted.status } : {}),
+    ...(extracted.priority ? { priority: extracted.priority } : {}),
+    ...(extracted.assignee ? { assignee: extracted.assignee } : {}),
+    ...(extracted.project ? { project: extracted.project } : {}),
+    ...(extracted.milestone ? { milestone: extracted.milestone } : {}),
+    ...(extracted.owner ? { owner: extracted.owner } : {}),
+    ...(extracted.team ? { team: extracted.team } : {}),
+  };
+}
+
+function truncateAtWordBoundary(text: string, maxLen = 320): string {
+  if (text.length <= maxLen) return text;
+  const sliced = text.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.replace(/[,\s;]+$/, '')}...`;
+}
+
+function humanizeToken(val: string): string {
+  return val.replace(/_/g, ' ');
+}
+
+function extractQuestion(userPrompt: string): string {
+  const match = userPrompt.match(/Question:\s*(.+?)(?:\n\nAuthorized Context:|\nAuthorized Context:|$)/is);
+  return (match?.[1] ?? userPrompt).trim();
+}
+
+const STOP_WORDS = new Set([
+  'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+  'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'and', 'or',
+  'but', 'if', 'about', 'tell', 'me', 'us', 'my', 'our', 'your', 'can', 'you',
+  'please', 'show', 'give', 'what', 'which', 'who', 'how', 'all', 'list', 'get',
+  'do', 'does', 'did', 'have', 'has', 'had', 'this', 'that', 'these', 'those',
+  'there', 'any', 'some', 'summary', 'summarize', 'overview', 'details', 'info',
+  'information', 'explain', 'describe',
+]);
+
+function stemWord(token: string): string {
+  if (token.length <= 3) return token;
+  if (token.endsWith('ies') && token.length > 4) return `${token.slice(0, -3)}y`;
+  if (token.endsWith('ing') && token.length > 5) return token.slice(0, -3);
+  if (token.endsWith('ed') && token.length > 4) return token.slice(0, -2);
+  if (token.endsWith('es') && token.length > 4) return token.slice(0, -2);
+  if (token.endsWith('s') && !token.endsWith('ss') && token.length > 3) return token.slice(0, -1);
+  return token;
+}
+
+function formatRecordBullet(rec: ParsedRecord, index?: number): string {
+  const prefix = index !== undefined ? `${index}. ` : '- ';
+  const metaParts: string[] = [];
+  if (rec.status) metaParts.push(`Status: ${humanizeToken(rec.status)}`);
+  if (rec.priority) metaParts.push(`Priority: ${rec.priority}`);
+  if (rec.assignee) metaParts.push(`Assignee: ${rec.assignee}`);
+  if (rec.owner) metaParts.push(`Owner: ${rec.owner}`);
+  if (rec.project) metaParts.push(`Project: ${rec.project}`);
+  if (rec.milestone) metaParts.push(`Milestone: ${rec.milestone}`);
+  if (rec.team) metaParts.push(`Team: ${rec.team}`);
+
+  const desc = truncateAtWordBoundary(rec.description, 320);
+  const descWithPeriod = desc && !/[.!?]$/.test(desc) ? `${desc}.` : desc;
+  const metaLine = metaParts.length > 0 ? `\n   ${metaParts.join(' | ')}` : '';
+  return `${prefix}${rec.title} — ${descWithPeriod}${metaLine} [source:${rec.sourceId}]`;
+}
+
+function synthesizeGroundedAnswer(question: string, chunks: LlmContextChunk[]): string {
+  const records = chunks.map(parseChunkRecord);
+  const lowerQ = question.toLowerCase();
+
+  // Optional status/priority filters inferred from the question
+  const priorityFilters = ['urgent', 'high', 'medium', 'low'].filter((p) =>
+    new RegExp(`\\b${p}\\b`, 'i').test(lowerQ),
+  );
+  const statusMap: Array<{ pattern: RegExp; value: string; label: string }> = [
+    { pattern: /\bin[\s_-]?progress\b/i, value: 'in_progress', label: 'in progress' },
+    { pattern: /\bin[\s_-]?review\b/i, value: 'in_review', label: 'in review' },
+    { pattern: /\btodo|to[\s_-]?do|not started\b/i, value: 'todo', label: 'todo' },
+    { pattern: /\bblocked\b/i, value: 'blocked', label: 'blocked' },
+    { pattern: /\bdone|completed|finished\b/i, value: 'done', label: 'done' },
+  ];
+  const matchedStatus = statusMap.find((s) => s.pattern.test(lowerQ));
+
+  let selected = records;
+  const filterNotes: string[] = [];
+
+  if (priorityFilters.length > 0) {
+    const filtered = selected.filter(
+      (r) => r.priority && priorityFilters.includes(r.priority.toLowerCase()),
+    );
+    if (filtered.length > 0) {
+      selected = filtered;
+      filterNotes.push(`${priorityFilters.join('/')} priority`);
+    }
+  }
+  if (matchedStatus) {
+    const filtered = selected.filter(
+      (r) => r.status && r.status.toLowerCase().replace(/\s+/g, '_') === matchedStatus.value,
+    );
+    if (filtered.length > 0) {
+      selected = filtered;
+      filterNotes.push(`"${matchedStatus.label}" status`);
+    }
+  }
+
+  const isOverview =
+    /\b(tell me about|list|show|what are|all|overview|summary|summarize)\b/i.test(lowerQ) ||
+    /^\s*(tasks?|projects?|milestones?|status)\s*\??\s*$/i.test(lowerQ);
+
+  // If the question asks about specific terms, rank records by term/stem overlap
+  const queryTerms = lowerQ
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !STOP_WORDS.has(w))
+    .map(stemWord);
+
+  if (!isOverview && queryTerms.length > 0) {
+    const scored = selected.map((rec) => {
+      const text = normalizeForCompare(
+        `${rec.title} ${rec.description} ${rec.status ?? ''} ${rec.priority ?? ''} ${rec.assignee ?? ''} ${rec.project ?? ''} ${rec.milestone ?? ''}`,
+      );
+      const score = queryTerms.reduce((acc, term) => acc + (text.includes(term) ? 1 : 0), 0);
+      return { rec, score };
+    });
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.rec.similarity - a.rec.similarity;
+    });
+    const matched = scored.filter((s) => s.score > 0);
+    selected = (matched.length > 0 ? matched : scored).map((s) => s.rec);
+  }
+
+  const displayRecords = selected.slice(0, isOverview ? 5 : 3);
+  const allTasks = displayRecords.every((r) => r.sourceType === 'task');
+  const allProjects = displayRecords.every((r) => r.sourceType === 'project');
+  const allMilestones = displayRecords.every((r) => r.sourceType === 'milestone');
+  const noun = allTasks
+    ? displayRecords.length === 1 ? 'task' : 'tasks'
+    : allProjects
+      ? displayRecords.length === 1 ? 'project' : 'projects'
+      : allMilestones
+        ? displayRecords.length === 1 ? 'milestone' : 'milestones'
+        : displayRecords.length === 1 ? 'record' : 'records';
+
+  const filterSuffix = filterNotes.length > 0 ? ` with ${filterNotes.join(' and ')}` : '';
+
+  if (isOverview) {
+    const header = `Here ${displayRecords.length === 1 ? 'is' : 'are'} ${displayRecords.length} authorized ${noun}${filterSuffix} in your WorkSphere workspace:`;
+    const body = displayRecords.map((rec, idx) => formatRecordBullet(rec, idx + 1)).join('\n\n');
+    return `${header}\n\n${body}`;
+  }
+
+  const header =
+    displayRecords.length === 1
+      ? `Here is the most relevant authorized ${noun}${filterSuffix} for your question:`
+      : `Based on your authorized WorkSphere ${noun}${filterSuffix}:`;
+  const body = displayRecords.map((rec) => formatRecordBullet(rec)).join('\n\n');
+  return `${header}\n\n${body}`;
 }
 
 /**
@@ -65,7 +319,7 @@ export class DeterministicMockLlmProvider implements LlmProvider {
     maxTokens: number;
     timeoutMs: number;
     promptId: string;
-    contextChunks?: Array<{ sourceId: string; title: string; content: string }>;
+    contextChunks?: LlmContextChunk[];
     signal?: AbortSignal;
   }): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
     if (params.signal?.aborted) {
@@ -112,10 +366,8 @@ export class DeterministicMockLlmProvider implements LlmProvider {
       };
     }
 
-    const lines = chunks.slice(0, 3).map(
-      (chunk) => `- ${chunk.title}: ${chunk.content.slice(0, 180)} [source:${chunk.sourceId}]`,
-    );
-    const answer = `Based on authorized WorkSphere records:\n${lines.join('\n')}`;
+    const question = extractQuestion(params.userPrompt);
+    const answer = synthesizeGroundedAnswer(question, chunks);
     return {
       text: answer,
       promptTokens,

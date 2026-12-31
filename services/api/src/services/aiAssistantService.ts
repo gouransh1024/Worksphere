@@ -73,11 +73,32 @@ export class AiAssistantService {
       this.config.AI_MAX_INPUT_CHARS,
     );
 
+    const lowerQ = cleanQuestion.toLowerCase();
+    const mentionsTasks = /\btasks?\b/.test(lowerQ);
+    const mentionsProjects = /\bprojects?\b/.test(lowerQ);
+    const mentionsMilestones = /\bmilestones?\b/.test(lowerQ);
+    const mentionsComments = /\bcomments?\b/.test(lowerQ);
+    const isTaskOnlyOverview =
+      mentionsTasks && !mentionsProjects && !mentionsMilestones && !mentionsComments;
+    const isProjectOnlyOverview =
+      mentionsProjects && !mentionsTasks && !mentionsMilestones && !mentionsComments;
+    const isMilestoneOnlyOverview =
+      mentionsMilestones && !mentionsTasks && !mentionsProjects && !mentionsComments;
+
+    const sourceTypes = isTaskOnlyOverview
+      ? (['task'] as const)
+      : isProjectOnlyOverview
+        ? (['project'] as const)
+        : isMilestoneOnlyOverview
+          ? (['milestone'] as const)
+          : undefined;
+
     const retrieval = await this.retrievalService.search({
       orgId: params.orgId,
       userRole: params.userRole,
       query: cleanQuestion,
-      limit: 5,
+      limit: sourceTypes ? 10 : 5,
+      ...(sourceTypes ? { sourceTypes: [...sourceTypes] } : {}),
     });
 
     const sanitizedChunks = retrieval.hits.map((hit) => ({
@@ -110,7 +131,30 @@ export class AiAssistantService {
       ...(params.signal !== undefined ? { signal: params.signal } : {}),
     });
 
-    const topSimilarity = sanitizedChunks[0]?.similarity ?? 0;
+    const topSimilarity = Math.max(0, sanitizedChunks[0]?.similarity ?? 0);
+    const normalizedConfidence = (() => {
+      if (sanitizedChunks.length === 0) return 0;
+      const stop = new Set([
+        'the', 'a', 'an', 'is', 'are', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
+        'about', 'tell', 'me', 'us', 'my', 'our', 'can', 'you', 'what', 'which',
+        'who', 'how', 'all', 'list', 'show', 'give', 'please', 'any', 'some',
+      ]);
+      const qTokens = lowerQ
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length > 1 && !stop.has(t));
+      const combinedCorpus = sanitizedChunks
+        .map((c) => `${c.sourceType} ${c.title} ${c.content}`.toLowerCase())
+        .join(' ');
+      const matched = qTokens.filter((t) => {
+        const stem = t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t;
+        return combinedCorpus.includes(t) || combinedCorpus.includes(stem);
+      }).length;
+      const coverage = qTokens.length > 0 ? matched / qTokens.length : 0.6;
+      const blended = Math.max(topSimilarity, topSimilarity * 0.45 + coverage * 0.5);
+      return Number(Math.max(0.35, Math.min(0.95, blended)).toFixed(2));
+    })();
+
     return {
       enabled: true,
       messageId: randomUUID(),
@@ -121,7 +165,7 @@ export class AiAssistantService {
         title: c.title,
         similarity: Number(c.similarity.toFixed(4)),
       })),
-      confidence: sanitizedChunks.length > 0 ? Number(Math.max(0.25, Math.min(0.95, topSimilarity)).toFixed(2)) : 0,
+      confidence: normalizedConfidence,
       model: completion.model,
       promptVersion: completion.promptVersion,
       usage: {
